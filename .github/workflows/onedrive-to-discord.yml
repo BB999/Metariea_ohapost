@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       debug:
-        description: 'デバッグモード（X投稿をスキップ）'
+        description: 'デバッグモード（X投稿・画像移動・番号更新をすべてスキップ。取得とDiscord通知だけ行う）'
         required: false
         type: boolean
         default: false
@@ -33,7 +33,8 @@ jobs:
   move-and-update:
     uses: ./.github/workflows/onedrive-mover.yml
     needs: [download, post-to-x]
-    if: always() && needs.download.result == 'success' && (needs.post-to-x.result == 'success' || needs.post-to-x.result == 'skipped')
+    # debug では OneDrive 上の画像を動かさない（2026-12-07 に debug 実行で未投稿の画像が投稿済みへ移った）
+    if: always() && inputs.debug != true && needs.download.result == 'success' && needs.post-to-x.result == 'success'
     with:
       source-path: ${{ needs.download.outputs.folder-path }}
       image-name: ${{ needs.download.outputs.image-name }}
@@ -46,6 +47,20 @@ jobs:
     if: always()
 
     steps:
+    - name: Judge result
+      id: judge
+      run: |
+        # 通常: 取得・X投稿・移動がすべて成功
+        # debug: 取得が成功し、X投稿と移動はスキップ
+        if [ "${{ needs.download.result }}" == "success" ] && {
+             { [ "${{ inputs.debug }}" != "true" ] && [ "${{ needs.post-to-x.result }}" == "success" ] && [ "${{ needs.move-and-update.result }}" == "success" ]; } ||
+             { [ "${{ inputs.debug }}" == "true" ] && [ "${{ needs.post-to-x.result }}" == "skipped" ] && [ "${{ needs.move-and-update.result }}" == "skipped" ]; }
+           }; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Download images artifact
       uses: actions/download-artifact@v4
       with:
@@ -60,11 +75,19 @@ jobs:
 
     - name: Report errors to Discord
       if: needs.download.result == 'failure' || needs.post-to-x.result == 'failure' || needs.move-and-update.result == 'failure'
+      env:
+        DOWNLOAD_ERROR_REASON: ${{ needs.download.outputs.error-reason }}
       run: |
         ERROR_MSG="❌ **エラーが発生しました**\n\n"
 
         if [ "${{ needs.download.result }}" == "failure" ]; then
-          ERROR_MSG="${ERROR_MSG}🔴 **ダウンロード失敗**: OneDriveからの画像取得に失敗しました\n"
+          if [ "$DOWNLOAD_ERROR_REASON" == "auth" ]; then
+            ERROR_MSG="${ERROR_MSG}🔑 **OneDrive認証切れ**: トークンが失効しています。手元で \`rclone config reconnect onedrive:\` を実行し、Secret \`RCLONE_CONF_BASE64\` を更新してください\n"
+          elif [ "$DOWNLOAD_ERROR_REASON" == "connection" ]; then
+            ERROR_MSG="${ERROR_MSG}🔴 **OneDrive接続失敗**: 認証以外の理由でOneDriveに接続できませんでした（Actionsのログを確認）\n"
+          else
+            ERROR_MSG="${ERROR_MSG}🔴 **ダウンロード失敗**: OneDriveからの画像取得に失敗しました\n"
+          fi
         fi
 
         if [ "${{ needs.post-to-x.result }}" == "failure" ]; then
@@ -81,7 +104,7 @@ jobs:
           "${{ secrets.DISCORD_WEBHOOK_URL }}"
 
     - name: Send success message to Discord
-      if: needs.download.result == 'success' && (needs.post-to-x.result == 'success' || needs.post-to-x.result == 'skipped') && needs.move-and-update.result == 'success'
+      if: steps.judge.outputs.ok == 'true'
       env:
         GREETING_MESSAGE: ${{ needs.download.outputs.greeting-message }}
       run: |
@@ -101,7 +124,7 @@ jobs:
         fi
 
     - name: Send image to Discord
-      if: needs.download.result == 'success' && (needs.post-to-x.result == 'success' || needs.post-to-x.result == 'skipped') && needs.move-and-update.result == 'success'
+      if: steps.judge.outputs.ok == 'true'
       run: |
         IMAGE=$(find ./images -type f 2>/dev/null | head -n 1)
 
@@ -144,19 +167,19 @@ jobs:
         fi
 
     - name: Send completion report to Discord
-      if: needs.download.result == 'success' && (needs.post-to-x.result == 'success' || needs.post-to-x.result == 'skipped') && needs.move-and-update.result == 'success'
-      env:
-        POST_TO_X_RESULT: ${{ needs.post-to-x.result }}
+      if: steps.judge.outputs.ok == 'true'
       run: |
         REPORT="✅ **処理完了レポート**\n\n"
         REPORT="${REPORT}📥 ダウンロード: 成功\n"
-        if [ "$POST_TO_X_RESULT" == "skipped" ]; then
+        if [ "${{ inputs.debug }}" == "true" ]; then
           REPORT="${REPORT}🐦 X投稿: スキップ（デバッグモード）\n"
+          REPORT="${REPORT}📁 画像移動: スキップ（デバッグモード）\n"
+          REPORT="${REPORT}🔢 番号更新: スキップ（デバッグモード）\n"
         else
           REPORT="${REPORT}🐦 X投稿: 成功\n"
+          REPORT="${REPORT}📁 画像移動: 成功\n"
+          REPORT="${REPORT}🔢 番号更新: 成功\n"
         fi
-        REPORT="${REPORT}📁 画像移動: 成功\n"
-        REPORT="${REPORT}🔢 番号更新: 成功\n"
         REPORT="${REPORT}💬 Discord送信: 成功"
 
         curl -X POST \
@@ -167,7 +190,7 @@ jobs:
   commit-push:
     uses: ./.github/workflows/commit-pusher.yml
     needs: [download, post-to-x, move-and-update, send-to-discord]
-    if: always() && needs.download.result == 'success' && (needs.post-to-x.result == 'success' || needs.post-to-x.result == 'skipped') && needs.move-and-update.result == 'success'
+    if: always() && inputs.debug != true && needs.download.result == 'success' && needs.post-to-x.result == 'success' && needs.move-and-update.result == 'success'
     with:
       next-number: ${{ needs.download.outputs.next-number }}
     secrets: inherit

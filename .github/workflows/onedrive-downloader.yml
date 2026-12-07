@@ -28,6 +28,9 @@ on:
       greeting-message:
         description: 'ランダムに選ばれた挨拶メッセージ'
         value: ${{ jobs.download-images.outputs.greeting-message }}
+      error-reason:
+        description: 'OneDrive接続に失敗したときの理由（auth: 認証切れ / connection: その他）。成功時は空'
+        value: ${{ jobs.download-images.outputs.error-reason }}
 
 permissions:
   contents: write
@@ -41,6 +44,7 @@ jobs:
       image-name: ${{ steps.select-image.outputs.image-name }}
       folder-path: ${{ steps.select-image.outputs.folder-path }}
       greeting-message: ${{ steps.select-greeting.outputs.message }}
+      error-reason: ${{ steps.check-connection.outputs.error-reason }}
 
     steps:
     - name: Checkout repository
@@ -55,6 +59,27 @@ jobs:
         mkdir -p ~/.config/rclone
         echo "${{ secrets.RCLONE_CONF_BASE64 }}" | base64 -d > ~/.config/rclone/rclone.conf
 
+    # 接続できないまま次へ進むと、フォルダ一覧が空になり
+    # 「画像が無い」という誤ったエラーで落ちる（2026-12-07 に発生）。
+    # ここで接続そのものを確かめ、認証切れなら理由をはっきり残して止める。
+    - name: Check OneDrive connection
+      id: check-connection
+      run: |
+        if ERR=$(rclone lsd "${{ inputs.base-path }}" 2>&1 >/dev/null); then
+          echo "✅ OneDrive connection OK"
+          exit 0
+        fi
+
+        echo "$ERR"
+        if echo "$ERR" | grep -qiE 'invalid_grant|token expired|couldn.t fetch token|unauthorized'; then
+          echo "error-reason=auth" >> "$GITHUB_OUTPUT"
+          echo "::error::OneDriveの認証が切れています。手元で 'rclone config reconnect onedrive:' を実行し、Secret RCLONE_CONF_BASE64 を更新してください"
+        else
+          echo "error-reason=connection" >> "$GITHUB_OUTPUT"
+          echo "::error::OneDriveに接続できませんでした（認証以外のエラー）"
+        fi
+        exit 1
+
     - name: Find folder with images and download
       id: get-folder
       run: |
@@ -64,7 +89,8 @@ jobs:
 
         # フォルダ一覧を取得（番号付きフォルダのみ、etcなどは除外）
         FOLDERS=$(rclone lsd "${{ inputs.base-path }}" | awk '{print $NF}' | grep "^[0-9]" | sort)
-        MAX_NUM=$(echo "$FOLDERS" | wc -l | tr -d ' ')
+        # 空のとき echo "" | wc -l は 1 を返すので、空でない行を数える
+        MAX_NUM=$(printf '%s' "$FOLDERS" | grep -c . || true)
         echo "Max folders: $MAX_NUM"
 
         if [ "$MAX_NUM" -eq 0 ]; then

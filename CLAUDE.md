@@ -34,7 +34,9 @@ cd /Users/noranekobi/coding/Metariea_ohapost/worker && npx wrangler deploy
 ```bash
 gh workflow run onedrive-to-discord.yml
 ```
-X投稿を伴わない確認は `-f debug=true` を付ける。
+`-f debug=true` を付けると、画像の取得と Discord 通知だけを行い、X投稿・画像移動・番号更新はすべてスキップする
+（OneDrive も `previous file` も変わらない）。2026-12-07 より前の debug は X投稿だけを飛ばし、
+画像の移動と番号の commit は本番どおり行っていたので注意。
 
 ### Worker のログ確認
 ```bash
@@ -84,6 +86,17 @@ cd /Users/noranekobi/coding/Metariea_ohapost/worker && npx wrangler tail
 - `GITHUB_TOKEN` - Fine-grained PAT。対象は本リポジトリのみ、権限は `Actions: Read and write` だけ。
   **期限切れで静かに死ぬ**ので、失効前に入れ替える。失敗時は Worker が Discord に通知する
 - `DISCORD_WEBHOOK_URL` - 起動指示が失敗したときの通知先
+
+### OneDrive の認証（Actions の Secret）
+`RCLONE_CONF_BASE64` は rclone.conf を base64 にしたもの。Actions は毎回これを復元するだけで、
+rclone が更新したトークンを書き戻さない。そのため、登録時のリフレッシュトークンを使い続け、いずれ
+`invalid_grant` で失効する（2026-12-07 に発生）。失効すると downloader の「Check OneDrive connection」
+で止まり、Discord に「OneDrive認証切れ」と通知が来る。復旧は手元の Mac で行う。
+
+```bash
+rclone config reconnect onedrive:   # remote が無ければ rclone config で onedrive（drive_id 2c1376e978cfe5d2）を作る
+base64 -i "$(rclone config file | tail -1)" | gh secret set RCLONE_CONF_BASE64 -R BB999/Metariea_ohapost
+```
 
 ### 設定ファイル（未使用のローカル版）
 `local-script/config.env`に環境変数を定義：
