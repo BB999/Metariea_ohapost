@@ -95,8 +95,10 @@ rclone が更新したトークンを書き戻していなかった。そのた�
 今は rclone を使う各ジョブの最後に `.github/actions/save-rclone-token` を置き、rclone.conf が
 変わっていれば Secret に書き戻している。書き込みには次の Secret を使う。
 
-- `RCLONE_TOKEN_PAT` - Fine-grained PAT。対象は本リポジトリのみ、権限は `Secrets: Read and write` だけ。
-  **これも期限切れで静かに死ぬ**。保存に失敗すると Discord に警告が来るので、失効前に入れ替える
+- `RCLONE_TOKEN_PAT` - Fine-grained PAT（GitHub 上の名前は自由）。対象は本リポジトリのみ、権限は
+  `Secrets: Read and write` だけ。2026-12-07 から無期限にしている。Secret は上書きできても読めないので、
+  漏れても値を盗まれることはない。漏れた疑いがあれば削除して作り直す。削除や権限変更で保存に失敗すると、
+  Discord に警告が来る
 
 それでも失効した場合は、downloader の「Check OneDrive connection」で止まり、Discord に
 「OneDrive認証切れ」と通知が来る。復旧は手元の Mac で行う。
