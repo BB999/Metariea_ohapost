@@ -1,0 +1,63 @@
+name: Save refreshed rclone token
+description: >
+  rclone が実行中に更新した OneDrive のトークンを Secret RCLONE_CONF_BASE64 に書き戻す。
+  書き戻さないと登録時のリフレッシュトークンを使い続け、いずれ invalid_grant で失効する
+  （2026-12-07 に発生）。Setup で rclone.conf.orig を残しておくこと。
+
+inputs:
+  token:
+    description: 'Secret RCLONE_TOKEN_PAT（対象は本リポジトリのみ、権限は Secrets: Read and write だけの Fine-grained PAT）'
+    required: true
+  discord-webhook-url:
+    description: '保存に失敗したときの通知先'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Save rclone.conf to secret if token was refreshed
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        DISCORD_WEBHOOK_URL: ${{ inputs.discord-webhook-url }}
+        REPO: ${{ github.repository }}
+      run: |
+        # ここで失敗しても投稿そのものは止めない。いずれも exit 0 で抜け、知らせるだけにする。
+        CONF="$HOME/.config/rclone/rclone.conf"
+
+        if [ ! -f "$CONF" ] || [ ! -f "$CONF.orig" ]; then
+          echo "rclone.conf が無いのでスキップ"
+          exit 0
+        fi
+
+        if cmp -s "$CONF" "$CONF.orig"; then
+          echo "トークンの更新なし"
+          exit 0
+        fi
+
+        # 壊れた設定で Secret を上書きしないよう、最低限の中身を確かめる
+        if ! grep -q '^\[onedrive\]' "$CONF" || ! grep -q '^token = {' "$CONF"; then
+          echo "::warning::rclone.conf の中身が想定と違うため、Secret への保存をやめました"
+          exit 0
+        fi
+
+        notify() {
+          echo "::warning::$1"
+          if [ -n "$DISCORD_WEBHOOK_URL" ]; then
+            curl -s -o /dev/null -X POST -H "Content-Type: application/json" \
+              -d "{\"content\": \"⚠️ $1\"}" "$DISCORD_WEBHOOK_URL" || true
+          fi
+        }
+
+        if [ -z "$GH_TOKEN" ]; then
+          notify "Secret RCLONE_TOKEN_PAT が未登録のため、更新されたOneDriveトークンを保存できませんでした（このままだといずれ認証切れになります）"
+          exit 0
+        fi
+
+        # 値はパイプで渡し、ログにもプロセス引数にも出さない
+        if base64 -w0 "$CONF" | gh secret set RCLONE_CONF_BASE64 -R "$REPO" > /dev/null; then
+          echo "✅ 更新されたトークンを RCLONE_CONF_BASE64 に保存しました"
+        else
+          notify "更新されたOneDriveトークンをSecretに保存できませんでした。RCLONE_TOKEN_PAT の期限と権限（Secrets: Read and write）を確認してください"
+        fi

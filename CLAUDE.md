@@ -88,10 +88,18 @@ cd /Users/noranekobi/coding/Metariea_ohapost/worker && npx wrangler tail
 - `DISCORD_WEBHOOK_URL` - 起動指示が失敗したときの通知先
 
 ### OneDrive の認証（Actions の Secret）
-`RCLONE_CONF_BASE64` は rclone.conf を base64 にしたもの。Actions は毎回これを復元するだけで、
-rclone が更新したトークンを書き戻さない。そのため、登録時のリフレッシュトークンを使い続け、いずれ
-`invalid_grant` で失効する（2026-12-07 に発生）。失効すると downloader の「Check OneDrive connection」
-で止まり、Discord に「OneDrive認証切れ」と通知が来る。復旧は手元の Mac で行う。
+`RCLONE_CONF_BASE64` は rclone.conf を base64 にしたもの。2026-12-07 まで Actions はこれを復元するだけで、
+rclone が更新したトークンを書き戻していなかった。そのため登録時のリフレッシュトークンを使い続け、
+`invalid_grant` で失効した。
+
+今は rclone を使う各ジョブの最後に `.github/actions/save-rclone-token` を置き、rclone.conf が
+変わっていれば Secret に書き戻している。書き込みには次の Secret を使う。
+
+- `RCLONE_TOKEN_PAT` - Fine-grained PAT。対象は本リポジトリのみ、権限は `Secrets: Read and write` だけ。
+  **これも期限切れで静かに死ぬ**。保存に失敗すると Discord に警告が来るので、失効前に入れ替える
+
+それでも失効した場合は、downloader の「Check OneDrive connection」で止まり、Discord に
+「OneDrive認証切れ」と通知が来る。復旧は手元の Mac で行う。
 
 ```bash
 rclone config reconnect onedrive:   # remote が無ければ rclone config で onedrive（drive_id 2c1376e978cfe5d2）を作る

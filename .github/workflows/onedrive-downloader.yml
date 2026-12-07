@@ -58,6 +58,8 @@ jobs:
       run: |
         mkdir -p ~/.config/rclone
         echo "${{ secrets.RCLONE_CONF_BASE64 }}" | base64 -d > ~/.config/rclone/rclone.conf
+        # トークンが更新されたかを最後に比べるための控え
+        cp ~/.config/rclone/rclone.conf ~/.config/rclone/rclone.conf.orig
 
     # 接続できないまま次へ進むと、フォルダ一覧が空になり
     # 「画像が無い」という誤ったエラーで落ちる（2026-12-07 に発生）。
@@ -233,3 +235,10 @@ jobs:
       with:
         name: ${{ inputs.artifact-name }}
         path: ./images/
+
+    - name: Save refreshed rclone token
+      if: always()
+      uses: ./.github/actions/save-rclone-token
+      with:
+        token: ${{ secrets.RCLONE_TOKEN_PAT }}
+        discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}

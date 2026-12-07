@@ -22,6 +22,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
     - name: Install rclone
       run: |
         curl https://rclone.org/install.sh | sudo bash
@@ -30,6 +33,8 @@ jobs:
       run: |
         mkdir -p ~/.config/rclone
         echo "${{ secrets.RCLONE_CONF_BASE64 }}" | base64 -d > ~/.config/rclone/rclone.conf
+        # トークンが更新されたかを最後に比べるための控え
+        cp ~/.config/rclone/rclone.conf ~/.config/rclone/rclone.conf.orig
 
     - name: Move image to destination
       run: |
@@ -49,3 +54,10 @@ jobs:
         rclone delete "$SOURCE"
 
         echo "✅ 画像移動完了!"
+
+    - name: Save refreshed rclone token
+      if: always()
+      uses: ./.github/actions/save-rclone-token
+      with:
+        token: ${{ secrets.RCLONE_TOKEN_PAT }}
+        discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
